@@ -1,0 +1,118 @@
+using System;
+
+namespace SvnHistoryExport.Core
+{
+    /// <summary>导出范围。</summary>
+    public enum ExportScope
+    {
+        /// <summary>导出全部历史版本。</summary>
+        AllRevisions,
+
+        /// <summary>仅导出 HEAD 对应的版本。</summary>
+        LatestOnly,
+
+        /// <summary>只导出指定版本区间内影响该路径的版本。</summary>
+        RevisionRange,
+    }
+
+    /// <summary>一次全版本导出的参数。</summary>
+    public sealed class ExportOptions
+    {
+        /// <summary>仓库或项目路径的 URL。</summary>
+        public string Url { get; set; }
+
+        /// <summary>导出根目录，其下按真实版本号生成 r3263、r3264 … 目录。</summary>
+        public string Destination { get; set; }
+
+        /// <summary>可选用户名。</summary>
+        public string Username { get; set; }
+
+        /// <summary>可选密码。</summary>
+        public string Password { get; set; }
+
+        /// <summary>忽略 HTTPS 证书错误。</summary>
+        public bool Insecure { get; set; }
+
+        /// <summary>导出范围，默认全部版本。</summary>
+        public ExportScope Scope { get; set; }
+
+        /// <summary>版本区间起始版本（含），仅 <see cref="ExportScope.RevisionRange"/> 时使用。</summary>
+        public long? RangeStart { get; set; }
+
+        /// <summary>版本区间结束版本（含），仅 <see cref="ExportScope.RevisionRange"/> 时使用。</summary>
+        public long? RangeEnd { get; set; }
+    }
+
+    /// <summary>svn log 中的一条版本记录。</summary>
+    public sealed class RevisionEntry
+    {
+        public RevisionEntry(long revision, string author, string date, string message)
+        {
+            Revision = revision;
+            Author = author;
+            Date = date;
+            Message = message;
+        }
+
+        public long Revision { get; }
+
+        public string Author { get; }
+
+        public string Date { get; }
+
+        public string Message { get; }
+    }
+
+    /// <summary>导出完成后的统计信息。</summary>
+    public sealed class ExportResult
+    {
+        public ExportResult(int total, string destination, TimeSpan elapsed)
+        {
+            Total = total;
+            Destination = destination;
+            Elapsed = elapsed;
+        }
+
+        public int Total { get; }
+
+        public string Destination { get; }
+
+        public TimeSpan Elapsed { get; }
+    }
+
+    /// <summary>导出过程中上报的事件类型。</summary>
+    public enum ExportEventKind
+    {
+        Log,
+        Status,
+        Progress,
+    }
+
+    /// <summary>导出过程中上报的事件。</summary>
+    public struct ExportEvent
+    {
+        public ExportEvent(ExportEventKind kind, string message = "", int done = 0, int total = 0)
+        {
+            Kind = kind;
+            Message = message ?? string.Empty;
+            Done = done;
+            Total = total;
+        }
+
+        public ExportEventKind Kind { get; }
+
+        public string Message { get; }
+
+        public int Done { get; }
+
+        public int Total { get; }
+    }
+
+    /// <summary>svn 命令执行失败。</summary>
+    public sealed class SvnException : Exception
+    {
+        public SvnException(string message) : base(message)
+        {
+        }
+    }
+}
