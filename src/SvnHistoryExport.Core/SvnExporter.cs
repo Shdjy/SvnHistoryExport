@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -117,6 +118,10 @@ namespace SvnHistoryExport.Core
 
                 await ExportRevisionAsync(options.Url, entry.Revision, target, authentication, cancellationToken)
                     .ConfigureAwait(false);
+                WriteChangeNote(target, entry);
+                report(new ExportEvent(
+                    ExportEventKind.Log,
+                    string.Format("已生成 {0}\\changenote.txt", folderName)));
             }
 
             report(new ExportEvent(ExportEventKind.Progress, string.Empty, revisions.Count, revisions.Count));
@@ -149,7 +154,7 @@ namespace SvnHistoryExport.Core
             report(new ExportEvent(ExportEventKind.Status, "正在读取版本列表 …"));
             report(new ExportEvent(ExportEventKind.Log, "读取版本列表: " + options.Url));
 
-            var arguments = new List<string> { "log", "--xml" };
+            var arguments = new List<string> { "log", "--xml", "-v" };
             arguments.AddRange(authentication);
             arguments.Add(options.Url);
 
@@ -222,6 +227,7 @@ namespace SvnHistoryExport.Core
             {
                 "log",
                 "--xml",
+                "-v",
                 "-r",
                 string.Format(CultureInfo.InvariantCulture, "{0}:{1}", start, end),
             };
@@ -272,10 +278,37 @@ namespace SvnHistoryExport.Core
                     DescribeError(result)));
             }
 
-            return ParseInfo(result.StdOut);
+            var snapshot = ParseInfo(result.StdOut);
+
+            // HEAD 可能未修改当前 URL，用仓库根路径读取该版本的提交说明和变更文件。
+            var logArguments = new List<string>
+            {
+                "log",
+                "--xml",
+                "-v",
+                "-r",
+                string.Format(CultureInfo.InvariantCulture, "{0}:{0}", snapshot.Revision),
+            };
+            logArguments.AddRange(authentication);
+            logArguments.Add(string.IsNullOrEmpty(snapshot.RootUrl) ? url : snapshot.RootUrl);
+
+            var logResult = await SvnRunner.RunAsync(_svnExe, logArguments, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (logResult.ExitCode == 0)
+            {
+                foreach (var candidate in ParseLog(logResult.StdOut))
+                {
+                    if (candidate.Revision == snapshot.Revision)
+                    {
+                        return candidate;
+                    }
+                }
+            }
+
+            return new RevisionEntry(snapshot.Revision, snapshot.Author, snapshot.Date, string.Empty);
         }
 
-        private static RevisionEntry ParseInfo(string xml)
+        private static InfoSnapshot ParseInfo(string xml)
         {
             var trimmed = xml.TrimStart();
             XDocument document;
@@ -305,7 +338,28 @@ namespace SvnHistoryExport.Core
             var commit = entry.Element("commit");
             var author = commit == null ? string.Empty : ValueOf(commit, "author");
             var date = commit == null ? string.Empty : ValueOf(commit, "date");
-            return new RevisionEntry(revision, author, date, "HEAD");
+            var repository = entry.Element("repository");
+            var rootUrl = repository == null ? string.Empty : ValueOf(repository, "root");
+            return new InfoSnapshot(revision, author, date, rootUrl);
+        }
+
+        private sealed class InfoSnapshot
+        {
+            public InfoSnapshot(long revision, string author, string date, string rootUrl)
+            {
+                Revision = revision;
+                Author = author;
+                Date = date;
+                RootUrl = rootUrl;
+            }
+
+            public long Revision { get; }
+
+            public string Author { get; }
+
+            public string Date { get; }
+
+            public string RootUrl { get; }
         }
 
         private async Task ExportRevisionAsync(
@@ -341,6 +395,42 @@ namespace SvnHistoryExport.Core
                     Environment.NewLine,
                     DescribeError(result)));
             }
+        }
+
+        private static void WriteChangeNote(string target, RevisionEntry entry)
+        {
+            var builder = new StringBuilder();
+            builder.Append("版本: r").Append(entry.Revision.ToString(CultureInfo.InvariantCulture)).Append(Environment.NewLine);
+            builder.Append("作者: ").Append(entry.Author.Length == 0 ? "（未知）" : entry.Author).Append(Environment.NewLine);
+            builder.Append("时间: ").Append(entry.Date.Length == 0 ? "（未知）" : entry.Date).Append(Environment.NewLine);
+            builder.Append(Environment.NewLine);
+
+            builder.Append("提交说明:").Append(Environment.NewLine);
+            var message = entry.Message.Trim();
+            builder.Append(message.Length == 0 ? "（无提交说明）" : message).Append(Environment.NewLine);
+            builder.Append(Environment.NewLine);
+
+            builder.Append("变更文件（")
+                .Append(entry.ChangedPaths.Count.ToString(CultureInfo.InvariantCulture))
+                .Append("）:")
+                .Append(Environment.NewLine);
+            if (entry.ChangedPaths.Count == 0)
+            {
+                builder.Append("（svn 未返回变更文件列表）").Append(Environment.NewLine);
+            }
+            else
+            {
+                foreach (var changedPath in entry.ChangedPaths)
+                {
+                    builder.Append(changedPath.Action.Length == 0 ? "?" : changedPath.Action)
+                        .Append("  ")
+                        .Append(changedPath.Path)
+                        .Append(Environment.NewLine);
+                }
+            }
+
+            var notePath = Path.Combine(target, "changenote.txt");
+            File.WriteAllText(notePath, builder.ToString(), new UTF8Encoding(false));
         }
 
         private List<string> BuildAuthenticationArguments(ExportOptions options)
@@ -421,11 +511,31 @@ namespace SvnHistoryExport.Core
                     continue;
                 }
 
+                var changedPaths = new List<RevisionPath>();
+                var pathsElement = node.Element("paths");
+                if (pathsElement != null)
+                {
+                    foreach (var pathNode in pathsElement.Elements("path"))
+                    {
+                        var pathValue = pathNode.Value.Trim();
+                        if (pathValue.Length == 0)
+                        {
+                            continue;
+                        }
+
+                        var actionAttribute = pathNode.Attribute("action");
+                        changedPaths.Add(new RevisionPath(
+                            actionAttribute == null ? string.Empty : actionAttribute.Value,
+                            pathValue));
+                    }
+                }
+
                 entries.Add(new RevisionEntry(
                     revision,
                     ValueOf(node, "author"),
                     ValueOf(node, "date"),
-                    ValueOf(node, "msg")));
+                    ValueOf(node, "msg"),
+                    changedPaths));
             }
 
             return entries;

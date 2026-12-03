@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace SvnHistoryExport.Core
 {
@@ -43,15 +44,42 @@ namespace SvnHistoryExport.Core
         public long? RangeEnd { get; set; }
     }
 
+    /// <summary>版本中发生变更的一个路径。</summary>
+    public sealed class RevisionPath
+    {
+        public RevisionPath(string action, string path)
+        {
+            Action = action;
+            Path = path;
+        }
+
+        /// <summary>变更类型：A 新增、M 修改、D 删除、R 替换。</summary>
+        public string Action { get; }
+
+        /// <summary>仓库根目录下的路径。</summary>
+        public string Path { get; }
+    }
+
     /// <summary>svn log 中的一条版本记录。</summary>
     public sealed class RevisionEntry
     {
         public RevisionEntry(long revision, string author, string date, string message)
+            : this(revision, author, date, message, null)
+        {
+        }
+
+        public RevisionEntry(
+            long revision,
+            string author,
+            string date,
+            string message,
+            IList<RevisionPath> changedPaths)
         {
             Revision = revision;
-            Author = author;
-            Date = date;
-            Message = message;
+            Author = author ?? string.Empty;
+            Date = date ?? string.Empty;
+            Message = message ?? string.Empty;
+            ChangedPaths = changedPaths ?? new List<RevisionPath>();
         }
 
         public long Revision { get; }
@@ -61,6 +89,9 @@ namespace SvnHistoryExport.Core
         public string Date { get; }
 
         public string Message { get; }
+
+        /// <summary>该版本中发生变更的路径列表（来自 svn log -v）。</summary>
+        public IList<RevisionPath> ChangedPaths { get; }
     }
 
     /// <summary>导出完成后的统计信息。</summary>
