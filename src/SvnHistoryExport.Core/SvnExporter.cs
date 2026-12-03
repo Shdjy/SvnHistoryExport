@@ -70,7 +70,7 @@ namespace SvnHistoryExport.Core
             {
                 report(new ExportEvent(
                     ExportEventKind.Log,
-                    string.Format("最新版本为 r{0}（HEAD）。", revisions[0].Revision)));
+                    string.Format("最新版本为 r{0}（该路径最后一次变更）。", revisions[0].Revision)));
             }
             else if (options.Scope == ExportScope.RevisionRange)
             {
@@ -137,11 +137,10 @@ namespace SvnHistoryExport.Core
         {
             if (options.Scope == ExportScope.LatestOnly)
             {
-                report(new ExportEvent(ExportEventKind.Status, "正在读取最新版本 …"));
-                report(new ExportEvent(ExportEventKind.Log, "读取最新版本: " + options.Url));
                 return new List<RevisionEntry>
                 {
-                    await GetHeadRevisionAsync(options.Url, authentication, cancellationToken).ConfigureAwait(false),
+                    await GetLatestPathRevisionAsync(options.Url, authentication, report, cancellationToken)
+                        .ConfigureAwait(false),
                 };
             }
 
@@ -257,6 +256,40 @@ namespace SvnHistoryExport.Core
             return revisions;
         }
 
+        private async Task<RevisionEntry> GetLatestPathRevisionAsync(
+            string url,
+            IList<string> authentication,
+            Action<ExportEvent> report,
+            CancellationToken cancellationToken)
+        {
+            report(new ExportEvent(ExportEventKind.Status, "正在读取最新版本 …"));
+            report(new ExportEvent(ExportEventKind.Log, "读取最新版本（该路径最后一次变更）: " + url));
+
+            var arguments = new List<string> { "log", "--xml", "-v", "-l", "1" };
+            arguments.AddRange(authentication);
+            arguments.Add(url);
+
+            var result = await SvnRunner.RunAsync(_svnExe, arguments, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (result.ExitCode != 0)
+            {
+                throw new SvnException(string.Format(
+                    "读取最新版本失败（svn log 返回 {0}）：{1}{2}",
+                    result.ExitCode,
+                    Environment.NewLine,
+                    DescribeError(result)));
+            }
+
+            var revisions = ParseLog(result.StdOut);
+            if (revisions.Count == 0)
+            {
+                throw new SvnException("没有读取到该路径的任何版本，请确认 URL 是否正确。");
+            }
+
+            return revisions[0];
+        }
+
         private async Task<RevisionEntry> GetHeadRevisionAsync(
             string url,
             IList<string> authentication,
@@ -278,37 +311,10 @@ namespace SvnHistoryExport.Core
                     DescribeError(result)));
             }
 
-            var snapshot = ParseInfo(result.StdOut);
-
-            // HEAD 可能未修改当前 URL，用仓库根路径读取该版本的提交说明和变更文件。
-            var logArguments = new List<string>
-            {
-                "log",
-                "--xml",
-                "-v",
-                "-r",
-                string.Format(CultureInfo.InvariantCulture, "{0}:{0}", snapshot.Revision),
-            };
-            logArguments.AddRange(authentication);
-            logArguments.Add(string.IsNullOrEmpty(snapshot.RootUrl) ? url : snapshot.RootUrl);
-
-            var logResult = await SvnRunner.RunAsync(_svnExe, logArguments, cancellationToken).ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (logResult.ExitCode == 0)
-            {
-                foreach (var candidate in ParseLog(logResult.StdOut))
-                {
-                    if (candidate.Revision == snapshot.Revision)
-                    {
-                        return candidate;
-                    }
-                }
-            }
-
-            return new RevisionEntry(snapshot.Revision, snapshot.Author, snapshot.Date, string.Empty);
+            return ParseInfo(result.StdOut);
         }
 
-        private static InfoSnapshot ParseInfo(string xml)
+        private static RevisionEntry ParseInfo(string xml)
         {
             var trimmed = xml.TrimStart();
             XDocument document;
@@ -338,28 +344,7 @@ namespace SvnHistoryExport.Core
             var commit = entry.Element("commit");
             var author = commit == null ? string.Empty : ValueOf(commit, "author");
             var date = commit == null ? string.Empty : ValueOf(commit, "date");
-            var repository = entry.Element("repository");
-            var rootUrl = repository == null ? string.Empty : ValueOf(repository, "root");
-            return new InfoSnapshot(revision, author, date, rootUrl);
-        }
-
-        private sealed class InfoSnapshot
-        {
-            public InfoSnapshot(long revision, string author, string date, string rootUrl)
-            {
-                Revision = revision;
-                Author = author;
-                Date = date;
-                RootUrl = rootUrl;
-            }
-
-            public long Revision { get; }
-
-            public string Author { get; }
-
-            public string Date { get; }
-
-            public string RootUrl { get; }
+            return new RevisionEntry(revision, author, date, string.Empty);
         }
 
         private async Task ExportRevisionAsync(
@@ -552,7 +537,7 @@ namespace SvnHistoryExport.Core
             switch (options.Scope)
             {
                 case ExportScope.LatestOnly:
-                    return "导出范围: 仅最新版本（HEAD）";
+                    return "导出范围: 仅最新版本（该路径最后一次变更的版本）";
 
                 case ExportScope.RevisionRange:
                     return string.Format(

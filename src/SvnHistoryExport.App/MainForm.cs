@@ -226,7 +226,7 @@ namespace SvnHistoryExport.App
             grid.SetColumnSpan(_scopeBox, 2);
             _toolTip.SetToolTip(
                 _scopeBox,
-                "全部版本：导出该 URL 的全部历史版本；仅最新版本：只导出 HEAD 对应的版本目录；"
+                "全部版本：导出该 URL 的全部历史版本；仅最新版本：只导出该路径最后一次变更对应的版本目录；"
                 + "版本区间：只导出指定版本范围内影响该路径的版本（含首尾）。");
 
             _rangePanel = new TableLayoutPanel();

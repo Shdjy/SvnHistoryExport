@@ -9,7 +9,7 @@ namespace SvnHistoryExport.Core
         /// <summary>导出全部历史版本。</summary>
         AllRevisions,
 
-        /// <summary>仅导出 HEAD 对应的版本。</summary>
+        /// <summary>仅导出该路径最后一次变更对应的版本。</summary>
         LatestOnly,
 
         /// <summary>只导出指定版本区间内影响该路径的版本。</summary>
